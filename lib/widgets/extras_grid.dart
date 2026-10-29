@@ -11,6 +11,7 @@ class ExtrasGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
+      color: AppColors.white,
       elevation: 1,
       child: Padding(
         padding: const EdgeInsets.all(12),

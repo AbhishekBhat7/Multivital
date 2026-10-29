@@ -55,9 +55,14 @@ class CsvExporter {
     buffer.writeln('Timestamp,Elapsed_Seconds,ECG_Value_mV');
 
     if (session.graphData.isNotEmpty) {
-      final firstMs = session.graphData.first.time.millisecondsSinceEpoch;
-      for (final pt in session.graphData) {
-        final elapsed = (pt.time.millisecondsSinceEpoch - firstMs) / 1000.0;
+      final validPoints = session.graphData
+          .where((p) => !p.time.isBefore(
+              session.startTime.subtract(const Duration(milliseconds: 200))))
+          .toList();
+      final points = validPoints.isNotEmpty ? validPoints : session.graphData;
+      final startMs = points.first.time.millisecondsSinceEpoch;
+      for (final pt in points) {
+        final elapsed = (pt.time.millisecondsSinceEpoch - startMs) / 1000.0;
         buffer.writeln(
           '${pt.time.toIso8601String()},${elapsed.toStringAsFixed(3)},${pt.value.toStringAsFixed(2)}',
         );
@@ -67,114 +72,107 @@ class CsvExporter {
     return buffer.toString();
   }
 
-  static Future<String?> exportAndSave(
+  /// Locates the user's Downloads directory across platforms
+  static Future<Directory> getDownloadsDirectory() async {
+    try {
+      if (Platform.isMacOS || Platform.isLinux) {
+        final home = Platform.environment['HOME'];
+        if (home != null) {
+          final downloads = Directory('$home/Downloads');
+          if (downloads.existsSync()) return downloads;
+        }
+      } else if (Platform.isWindows) {
+        final userProfile = Platform.environment['USERPROFILE'];
+        if (userProfile != null) {
+          final downloads = Directory('$userProfile\\Downloads');
+          if (downloads.existsSync()) return downloads;
+        }
+      } else if (Platform.isAndroid) {
+        final publicDownloads = Directory('/storage/emulated/0/Download');
+        if (publicDownloads.existsSync()) return publicDownloads;
+        final altDownloads = Directory('/sdcard/Download');
+        if (altDownloads.existsSync()) return altDownloads;
+      }
+    } catch (_) {}
+
+    // Fallback directory
+    final dbDir = await getDatabasesPath();
+    final parentDir = Directory(dbDir).parent;
+    return parentDir.existsSync() ? parentDir : Directory(dbDir);
+  }
+
+  static Future<File?> exportAndSave(
     RecordedSession session,
     BuildContext context,
   ) async {
     try {
       final csvData = generateCsv(session);
+      final downloadDir = await getDownloadsDirectory();
 
-      // Save locally to database / app documents folder
-      final dir = await getDatabasesPath();
       final sanitized = session.title
           .replaceAll(RegExp(r'[^\w\s-]'), '_')
           .replaceAll(' ', '_');
       final fileName = '${sanitized}_${session.id ?? DateTime.now().millisecondsSinceEpoch}.csv';
-      final filePath = p.join(dir, fileName);
+      final filePath = p.join(downloadDir.path, fileName);
 
       final file = File(filePath);
       await file.writeAsString(csvData);
 
-      // Also copy to clipboard for immediate convenience
+      // Also copy to clipboard for convenience
       await Clipboard.setData(ClipboardData(text: csvData));
 
       if (context.mounted) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Row(
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.primaryDark,
+            duration: const Duration(seconds: 4),
+            content: Row(
               children: [
-                Icon(Icons.check_circle, color: AppColors.success),
-                SizedBox(width: 8),
-                Text('CSV Exported'),
-              ],
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'The session data was exported to CSV and copied to your clipboard!',
-                  style: TextStyle(fontSize: 13, color: AppColors.textPrimary),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Saved File Location:',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: Colors.grey.shade300),
-                  ),
-                  child: SelectableText(
-                    filePath,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  'Includes: ${session.graphData.length} ECG points, ${session.vitalsHistory.length} vitals snapshots.',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppColors.textSecondary,
+                const Icon(Icons.download_done, color: Colors.white, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Downloaded CSV file successfully!',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Text(
+                        fileName,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.white70,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
-            actions: [
-              TextButton.icon(
-                icon: const Icon(Icons.copy, size: 16),
-                label: const Text('Copy Again'),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: csvData));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Copied to clipboard'),
-                      duration: Duration(seconds: 1),
-                    ),
-                  );
-                },
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Done'),
-              ),
-            ],
+            action: SnackBarAction(
+              label: 'Details',
+              textColor: Colors.amberAccent,
+              onPressed: () {
+                _showDownloadDetailsDialog(context, file, fileName, session, csvData);
+              },
+            ),
           ),
         );
       }
 
-      return filePath;
+      return file;
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Export failed: $e'),
+            content: Text('Download failed: $e'),
             backgroundColor: AppColors.error,
           ),
         );
@@ -182,5 +180,101 @@ class CsvExporter {
       return null;
     }
   }
-}
 
+  static void _showDownloadDetailsDialog(
+    BuildContext context,
+    File file,
+    String fileName,
+    RecordedSession session,
+    String csvData,
+  ) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.check_circle, color: AppColors.success),
+            SizedBox(width: 8),
+            Text('File Downloaded'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'The file "$fileName" has been saved directly to your Downloads folder.',
+              style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'File Path:',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: SelectableText(
+                file.path,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Contains: ${session.graphData.length} ECG points, ${session.vitalsHistory.length} vitals snapshots.',
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (Platform.isMacOS)
+            TextButton.icon(
+              icon: const Icon(Icons.folder_open, size: 16),
+              label: const Text('Show in Finder'),
+              onPressed: () {
+                try {
+                  Process.run('open', ['-R', file.path]);
+                } catch (_) {}
+              },
+            ),
+          TextButton.icon(
+            icon: const Icon(Icons.copy, size: 16),
+            label: const Text('Copy CSV'),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: csvData));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('CSV copied to clipboard'),
+                  duration: Duration(seconds: 1),
+                ),
+              );
+            },
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+}

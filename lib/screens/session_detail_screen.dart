@@ -42,18 +42,37 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
 
   void _initPlaybackTiming() {
     final s = widget.session;
-    if (s.graphData.isNotEmpty) {
-      final firstTime = s.graphData.first.time;
-      final lastTime = s.graphData.last.time;
-      final diff =
-          (lastTime.millisecondsSinceEpoch - firstTime.millisecondsSinceEpoch) /
-              1000.0;
-      _totalSeconds = max(diff, s.durationSeconds.toDouble());
-    } else {
+    if (s.durationSeconds > 0) {
       _totalSeconds = s.durationSeconds.toDouble();
+    } else {
+      final points = _getEffectiveSessionPoints();
+      if (points.isNotEmpty) {
+        final firstTime = points.first.time;
+        final lastTime = points.last.time;
+        final diff = (lastTime.millisecondsSinceEpoch -
+                firstTime.millisecondsSinceEpoch) /
+            1000.0;
+        _totalSeconds = diff > 0 ? diff : 1.0;
+      } else {
+        final diff = (s.endTime.millisecondsSinceEpoch -
+                s.startTime.millisecondsSinceEpoch) /
+            1000.0;
+        _totalSeconds = diff > 0 ? diff : 1.0;
+      }
     }
     if (_totalSeconds <= 0) _totalSeconds = 1.0;
     _playbackSeconds = _totalSeconds; // default: full view
+  }
+
+  /// Filters out any points before session start time (from legacy pre-recording buffers)
+  List<LivePoint> _getEffectiveSessionPoints() {
+    final s = widget.session;
+    if (s.graphData.isEmpty) return [];
+    final validPoints = s.graphData
+        .where((p) => !p.time
+            .isBefore(s.startTime.subtract(const Duration(milliseconds: 200))))
+        .toList();
+    return validPoints.isNotEmpty ? validPoints : s.graphData;
   }
 
   @override
@@ -79,7 +98,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
 
     _playbackTimer?.cancel();
     const intervalMs = 40; // 25 fps smooth playback
-    _playbackTimer = Timer.periodic(const Duration(milliseconds: intervalMs), (timer) {
+    _playbackTimer =
+        Timer.periodic(const Duration(milliseconds: intervalMs), (timer) {
       setState(() {
         _playbackSeconds += (intervalMs / 1000.0) * _playbackSpeed;
 
@@ -142,10 +162,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     if (activeIdx != _activeSnapshotIndex) {
       _activeSnapshotIndex = activeIdx;
 
-      // Auto-scroll the table to bring active column into view
+      // Auto-scroll the table to bring active column into view next to fixed parameter column
       if (_tableScrollController.hasClients && _activeSnapshotIndex >= 0) {
-        // Approximate column width is ~85px + 120px for the parameter column
-        final targetOffset = (_activeSnapshotIndex * 90.0) - 60.0;
+        final targetOffset = (_activeSnapshotIndex * 78.0) - 78.0;
         final maxScroll = _tableScrollController.position.maxScrollExtent;
         final clamped = targetOffset.clamp(0.0, maxScroll);
         _tableScrollController.animateTo(
@@ -160,27 +179,25 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
   /// Slice of graphData to display based on playback position
   List<LivePoint> _getVisibleGraphPoints() {
     final s = widget.session;
-    if (s.graphData.isEmpty) return [];
+    final points = _getEffectiveSessionPoints();
+    if (points.isEmpty) return [];
 
     // If showing full static view (not playing and at end)
     if (!_isPlaying && _playbackSeconds >= _totalSeconds) {
-      return s.graphData;
+      return points;
     }
 
-    final firstTime = s.graphData.first.time;
-    final currentPlaybackTime = firstTime.add(
+    final currentPlaybackTime = s.startTime.add(
       Duration(milliseconds: (_playbackSeconds * 1000).toInt()),
     );
 
     // Find all points up to current playback time
-    final pointsUpToNow = s.graphData
-        .where((p) =>
-            p.time.isBefore(currentPlaybackTime) ||
-            p.time.isAtSameMomentAs(currentPlaybackTime))
+    final pointsUpToNow = points
+        .where((p) => !p.time.isAfter(currentPlaybackTime))
         .toList();
 
     if (pointsUpToNow.isEmpty) {
-      return [s.graphData.first];
+      return [points.first];
     }
 
     // Dynamic sweep window of up to 60 points for authentic live movement
@@ -235,7 +252,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.file_download_outlined),
-            tooltip: 'Export CSV',
+            tooltip: 'Download CSV File',
             onPressed: () => CsvExporter.exportAndSave(s, context),
           ),
           IconButton(
@@ -292,7 +309,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                 ),
                 if (_isPlaying)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: AppColors.primaryLight.withOpacity(0.4),
                       borderRadius: BorderRadius.circular(12),
@@ -300,7 +318,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.sync, size: 12, color: AppColors.primaryDark),
+                        Icon(Icons.sync,
+                            size: 12, color: AppColors.primaryDark),
                         SizedBox(width: 4),
                         Text(
                           'Syncing...',
@@ -316,7 +335,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                 const SizedBox(width: 6),
                 IconButton(
                   icon: Icon(
-                    _timelineColumnsView ? Icons.table_chart : Icons.view_column,
+                    _timelineColumnsView
+                        ? Icons.table_chart
+                        : Icons.view_column,
                     size: 20,
                     color: AppColors.primary,
                   ),
@@ -336,6 +357,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
             // Table Content
             if (s.vitalsHistory.isEmpty)
               Card(
+                color: AppColors.white,
                 elevation: 1,
                 child: const Padding(
                   padding: EdgeInsets.all(24),
@@ -363,6 +385,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     final currentSec = _playbackSeconds.clamp(0.0, _totalSeconds);
 
     return Card(
+      color: AppColors.white,
       elevation: 1,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
@@ -455,6 +478,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
 
   Widget _buildOverviewCard(RecordedSession s) {
     return Card(
+      color: AppColors.white,
       elevation: 1,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
@@ -511,10 +535,11 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                       borderRadius: BorderRadius.circular(20),
                     ),
                   ),
-                  icon: const Icon(Icons.download, size: 14),
+                  icon: const Icon(Icons.file_download_outlined, size: 14),
                   label: const Text(
-                    'CSV',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    'Download CSV',
+                    style:
+                        TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
                   ),
                   onPressed: () => CsvExporter.exportAndSave(s, context),
                 ),
@@ -582,7 +607,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         const SizedBox(height: 2),
         Text(
           label,
-          style: const TextStyle(fontSize: 10.5, color: AppColors.textSecondary),
+          style:
+              const TextStyle(fontSize: 10.5, color: AppColors.textSecondary),
         ),
       ],
     );
@@ -605,23 +631,95 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     return '${(sum / count).round()} bpm';
   }
 
-  /// Layout matching the user request with active column movement & highlight:
+  /// Layout with fixed Parameter column & horizontally scrollable timestamps
   Widget _buildTimelineMatrixTable(List<SessionVitalSnapshot> history) {
     final List<Map<String, dynamic>> parameterDefinitions = [
-      {'label': 'HR', 'unit': 'bpm', 'type': 'vital', 'index': 0, 'color': AppColors.vitalTileColor},
-      {'label': 'SpO2', 'unit': '%', 'type': 'vital', 'index': 1, 'color': AppColors.vitalTileColor},
-      {'label': 'RR', 'unit': 'brpm', 'type': 'vital', 'index': 2, 'color': AppColors.vitalTileColor},
-      {'label': 'Body Temp', 'unit': '°C', 'type': 'vital', 'index': 3, 'color': AppColors.vitalTileColor},
-      {'label': 'HRV', 'unit': 'ms', 'type': 'vital', 'index': 4, 'color': AppColors.vitalTileColor},
-      {'label': 'BP', 'unit': 'mmHg', 'type': 'vital', 'index': 5, 'color': AppColors.vitalTileColor},
-      {'label': 'PR_ms', 'unit': 'ms', 'type': 'extra', 'index': 0, 'color': AppColors.extraTileColor},
-      {'label': 'QRS_ms', 'unit': 'ms', 'type': 'extra', 'index': 1, 'color': AppColors.extraTileColor},
-      {'label': 'Q_ms', 'unit': 'ms', 'type': 'extra', 'index': 2, 'color': AppColors.extraTileColor},
-      {'label': 'QT_ms', 'unit': 'ms', 'type': 'extra', 'index': 3, 'color': AppColors.extraTileColor},
-      {'label': 'QTc_ms', 'unit': 'ms', 'type': 'extra', 'index': 4, 'color': AppColors.extraTileColor},
+      {
+        'label': 'HR',
+        'unit': 'bpm',
+        'type': 'vital',
+        'index': 0,
+        'color': AppColors.vitalTileColor
+      },
+      {
+        'label': 'SpO2',
+        'unit': '%',
+        'type': 'vital',
+        'index': 1,
+        'color': AppColors.vitalTileColor
+      },
+      {
+        'label': 'RR',
+        'unit': 'brpm',
+        'type': 'vital',
+        'index': 2,
+        'color': AppColors.vitalTileColor
+      },
+      {
+        'label': 'Body Temp',
+        'unit': '°C',
+        'type': 'vital',
+        'index': 3,
+        'color': AppColors.vitalTileColor
+      },
+      {
+        'label': 'HRV',
+        'unit': 'ms',
+        'type': 'vital',
+        'index': 4,
+        'color': AppColors.vitalTileColor
+      },
+      {
+        'label': 'BP',
+        'unit': 'mmHg',
+        'type': 'vital',
+        'index': 5,
+        'color': AppColors.vitalTileColor
+      },
+      {
+        'label': 'PR_ms',
+        'unit': 'ms',
+        'type': 'extra',
+        'index': 0,
+        'color': AppColors.extraTileColor
+      },
+      {
+        'label': 'QRS_ms',
+        'unit': 'ms',
+        'type': 'extra',
+        'index': 1,
+        'color': AppColors.extraTileColor
+      },
+      {
+        'label': 'Q_ms',
+        'unit': 'ms',
+        'type': 'extra',
+        'index': 2,
+        'color': AppColors.extraTileColor
+      },
+      {
+        'label': 'QT_ms',
+        'unit': 'ms',
+        'type': 'extra',
+        'index': 3,
+        'color': AppColors.extraTileColor
+      },
+      {
+        'label': 'QTc_ms',
+        'unit': 'ms',
+        'type': 'extra',
+        'index': 4,
+        'color': AppColors.extraTileColor
+      },
     ];
 
+    const double colWidth = 78.0;
+    const double headerHeight = 44.0;
+    const double rowHeight = 40.0;
+    const double paramWidth = 135.0;
+
     return Card(
+      color: AppColors.white,
       elevation: 1,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
@@ -629,136 +727,198 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
-        child: SingleChildScrollView(
-          controller: _tableScrollController,
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            headingRowColor: WidgetStateProperty.all(
-              AppColors.primary.withOpacity(0.08),
-            ),
-            columnSpacing: 18,
-            horizontalMargin: 14,
-            headingRowHeight: 44,
-            dataRowMinHeight: 38,
-            dataRowMaxHeight: 42,
-            columns: [
-              // Parameter Title Column
-              const DataColumn(
-                label: Text(
-                  'Parameter',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.textPrimary,
-                    fontSize: 12.5,
-                  ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ── Fixed Parameter Column (Pinned on Left) ──
+            Container(
+              width: paramWidth,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border(
+                  right: BorderSide(color: Colors.grey.shade300, width: 1.5),
                 ),
               ),
-              // Dynamic Timestamp Columns with active playback highlight
-              ...history.asMap().entries.map((entry) {
-                final idx = entry.key;
-                final snapshot = entry.value;
-                final isActive = idx == _activeSnapshotIndex;
-
-                return DataColumn(
-                  label: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: isActive
-                        ? BoxDecoration(
-                            color: AppColors.primary,
-                            borderRadius: BorderRadius.circular(4),
-                          )
-                        : null,
-                    child: Text(
-                      Helpers.formatTime(snapshot.timestamp),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Header
+                  Container(
+                    height: headerHeight,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.centerLeft,
+                    color: AppColors.primary.withOpacity(0.08),
+                    child: const Text(
+                      'Parameter',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        color: isActive ? Colors.white : AppColors.primaryDark,
-                        fontSize: 11.5,
+                        color: AppColors.textPrimary,
+                        fontSize: 12.5,
                       ),
                     ),
                   ),
-                );
-              }),
-            ],
-            rows: parameterDefinitions.map((param) {
-              final label = param['label'] as String;
-              final unit = param['unit'] as String;
-              final isVital = param['type'] == 'vital';
-              final idx = param['index'] as int;
-              final color = param['color'] as Color;
+                  const Divider(
+                      height: 1, thickness: 1, color: Color(0xFFEEEEEE)),
+                  // Fixed Parameter Rows
+                  ...parameterDefinitions.map((param) {
+                    final label = param['label'] as String;
+                    final unit = param['unit'] as String;
+                    final color = param['color'] as Color;
 
-              return DataRow(
-                cells: [
-                  // Label Cell
-                  DataCell(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: color,
-                            shape: BoxShape.circle,
-                          ),
+                    return Container(
+                      height: rowHeight,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      alignment: Alignment.centerLeft,
+                      decoration: const BoxDecoration(
+                        border: Border(
+                          bottom:
+                              BorderSide(color: Color(0xFFF0F0F0), width: 1),
                         ),
-                        const SizedBox(width: 6),
-                        Text(
-                          unit.isNotEmpty ? '$label ($unit)' : label,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 11.5,
-                            color: AppColors.textPrimary,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: color,
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  // Value cell for each timestamp column
-                  ...history.asMap().entries.map((entry) {
-                    final colIdx = entry.key;
-                    final snapshot = entry.value;
-                    final isActive = colIdx == _activeSnapshotIndex;
-
-                    String value = AppStrings.defaultValue;
-                    if (isVital) {
-                      if (idx < snapshot.vitals.length) {
-                        value = snapshot.vitals[idx];
-                      }
-                    } else {
-                      if (idx < snapshot.extras.length) {
-                        value = snapshot.extras[idx];
-                      }
-                    }
-                    if (value.trim().isEmpty) value = AppStrings.defaultValue;
-
-                    return DataCell(
-                      Container(
-                        color: isActive
-                            ? AppColors.primary.withOpacity(0.08)
-                            : null,
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        alignment: Alignment.center,
-                        child: Text(
-                          value,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight:
-                                isActive ? FontWeight.bold : FontWeight.w500,
-                            color: isActive
-                                ? AppColors.primaryDark
-                                : (value == AppStrings.defaultValue
-                                    ? AppColors.textHint
-                                    : AppColors.textPrimary),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              unit.isNotEmpty ? '$label ($unit)' : label,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 11.5,
+                                color: AppColors.textPrimary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     );
                   }),
                 ],
-              );
-            }).toList(),
-          ),
+              ),
+            ),
+
+            // ── Horizontally Scrollable Timestamp Columns ──
+            Expanded(
+              child: SingleChildScrollView(
+                controller: _tableScrollController,
+                scrollDirection: Axis.horizontal,
+                physics: const ClampingScrollPhysics(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Timestamps Header Row
+                    Container(
+                      height: headerHeight,
+                      color: AppColors.primary.withOpacity(0.08),
+                      child: Row(
+                        children: history.asMap().entries.map((entry) {
+                          final idx = entry.key;
+                          final snapshot = entry.value;
+                          final isActive = idx == _activeSnapshotIndex;
+
+                          return Container(
+                            width: colWidth,
+                            alignment: Alignment.center,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 3),
+                              decoration: isActive
+                                  ? BoxDecoration(
+                                      color: AppColors.primary,
+                                      borderRadius: BorderRadius.circular(4),
+                                    )
+                                  : null,
+                              child: Text(
+                                Helpers.formatTime(snapshot.timestamp),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: isActive
+                                      ? Colors.white
+                                      : AppColors.primaryDark,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    const Divider(
+                        height: 1, thickness: 1, color: Color(0xFFEEEEEE)),
+
+                    // Data Rows
+                    ...parameterDefinitions.map((param) {
+                      final isVital = param['type'] == 'vital';
+                      final idx = param['index'] as int;
+
+                      return Container(
+                        height: rowHeight,
+                        decoration: const BoxDecoration(
+                          border: Border(
+                            bottom:
+                                BorderSide(color: Color(0xFFF0F0F0), width: 1),
+                          ),
+                        ),
+                        child: Row(
+                          children: history.asMap().entries.map((entry) {
+                            final colIdx = entry.key;
+                            final snapshot = entry.value;
+                            final isActive = colIdx == _activeSnapshotIndex;
+
+                            String value = AppStrings.defaultValue;
+                            if (isVital) {
+                              if (idx < snapshot.vitals.length) {
+                                value = snapshot.vitals[idx];
+                              }
+                            } else {
+                              if (idx < snapshot.extras.length) {
+                                value = snapshot.extras[idx];
+                              }
+                            }
+                            if (value.trim().isEmpty) {
+                              value = AppStrings.defaultValue;
+                            }
+
+                            return Container(
+                              width: colWidth,
+                              alignment: Alignment.center,
+                              color: isActive
+                                  ? AppColors.primary.withOpacity(0.10)
+                                  : null,
+                              child: Text(
+                                value,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: isActive
+                                      ? FontWeight.bold
+                                      : FontWeight.w500,
+                                  color: isActive
+                                      ? AppColors.primaryDark
+                                      : (value == AppStrings.defaultValue
+                                          ? AppColors.textHint
+                                          : AppColors.textPrimary),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -766,6 +926,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
 
   Widget _buildStandardLogTable(List<SessionVitalSnapshot> history) {
     return Card(
+      color: AppColors.white,
       elevation: 1,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
@@ -827,7 +988,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
 
               return DataRow(
                 color: isActive
-                    ? WidgetStateProperty.all(AppColors.primary.withOpacity(0.12))
+                    ? WidgetStateProperty.all(
+                        AppColors.primary.withOpacity(0.12))
                     : null,
                 cells: [
                   DataCell(
@@ -852,7 +1014,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                         v.isEmpty ? AppStrings.defaultValue : v,
                         style: TextStyle(
                           fontSize: 11,
-                          fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+                          fontWeight: isActive
+                              ? FontWeight.bold
+                              : FontWeight.normal,
                         ),
                       ),
                     );
@@ -866,7 +1030,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                         e.isEmpty ? AppStrings.defaultValue : e,
                         style: TextStyle(
                           fontSize: 11,
-                          fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+                          fontWeight: isActive
+                              ? FontWeight.bold
+                              : FontWeight.normal,
                         ),
                       ),
                     );

@@ -50,7 +50,11 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     } else {
-      // Stop recording and show save dialog
+      // Immediately freeze recording and lock duration so timer doesn't keep running while dialog is open!
+      final recordedSecs = _bleService.recordingSeconds;
+      _bleService.pauseRecordingForSave();
+
+      // Show save dialog
       final defaultTitle =
           'Session ${Helpers.formatDate(DateTime.now())} ${Helpers.formatTime(DateTime.now())}';
       final textController = TextEditingController(text: defaultTitle);
@@ -71,7 +75,7 @@ class _HomeScreenState extends State<HomeScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Recorded duration: ${Helpers.formatDuration(_bleService.recordingSeconds)}',
+                'Recorded duration: ${Helpers.formatDuration(recordedSecs)}',
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   color: AppColors.textPrimary,
@@ -110,7 +114,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final title = textController.text.trim().isNotEmpty
             ? textController.text.trim()
             : defaultTitle;
-        final saved = await _bleService.stopRecording(customTitle: title);
+        final saved = await _bleService.saveRecording(customTitle: title);
         if (mounted && saved != null) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -126,8 +130,7 @@ class _HomeScreenState extends State<HomeScreen> {
           );
         }
       } else {
-        // Discard without saving
-        _bleService.stopRecording();
+        _bleService.discardRecording();
       }
     }
   }

@@ -183,6 +183,7 @@ class _RecordedSessionsScreenState extends State<RecordedSessionsScreen> {
     }
 
     return Card(
+      color: AppColors.white,
       elevation: 1,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
@@ -276,7 +277,7 @@ class _RecordedSessionsScreenState extends State<RecordedSessionsScreen> {
                     icon: const Icon(Icons.file_download_outlined, size: 20),
                     color: AppColors.primary,
                     splashRadius: 20,
-                    tooltip: 'Export CSV',
+                    tooltip: 'Download CSV',
                     onPressed: () => CsvExporter.exportAndSave(session, context),
                   ),
                   IconButton(

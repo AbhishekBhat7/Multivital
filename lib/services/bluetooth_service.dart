@@ -35,7 +35,9 @@ class BleService extends ChangeNotifier {
   // Recording state
   bool isRecording = false;
   int recordingSeconds = 0;
+  int _finalDurationSeconds = 0;
   DateTime? recordingStartTime;
+  DateTime? _recordingEndTime;
   final List<LivePoint> _recordedGraphData = [];
   final List<SessionVitalSnapshot> _recordedVitals = [];
   Timer? _recordingTimer;
@@ -88,12 +90,13 @@ class BleService extends ChangeNotifier {
     if (isRecording) return;
     isRecording = true;
     recordingSeconds = 0;
+    _finalDurationSeconds = 0;
     recordingStartTime = DateTime.now();
+    _recordingEndTime = null;
     _recordedGraphData.clear();
     _recordedVitals.clear();
 
-    // Include existing points so far so whatever is currently visible is captured
-    _recordedGraphData.addAll(liveData);
+    // Only record data from this moment forward (do not prepend older liveData)
 
     // Initial snapshot of current vitals and extras
     _recordCurrentVitalsSnapshot();
@@ -119,19 +122,38 @@ class BleService extends ChangeNotifier {
     ));
   }
 
-  Future<RecordedSession?> stopRecording({String? customTitle}) async {
-    if (!isRecording) return null;
+  /// Freezes recording immediately when user clicks Stop, so the dialog time is not counted
+  void pauseRecordingForSave() {
+    if (!isRecording) return;
     _recordingTimer?.cancel();
     _recordingTimer = null;
     isRecording = false;
-
-    final endTime = DateTime.now();
-    final startTime = recordingStartTime ??
-        endTime.subtract(Duration(seconds: recordingSeconds));
-    final duration = recordingSeconds;
-
-    // Final snapshot at completion
+    _recordingEndTime = DateTime.now();
+    _finalDurationSeconds = recordingSeconds;
     _recordCurrentVitalsSnapshot();
+    notifyListeners();
+  }
+
+  void discardRecording() {
+    _recordingTimer?.cancel();
+    _recordingTimer = null;
+    isRecording = false;
+    _recordedGraphData.clear();
+    _recordedVitals.clear();
+    recordingSeconds = 0;
+    _finalDurationSeconds = 0;
+    recordingStartTime = null;
+    _recordingEndTime = null;
+    notifyListeners();
+  }
+
+  Future<RecordedSession?> saveRecording({String? customTitle}) async {
+    final endTime = _recordingEndTime ?? DateTime.now();
+    final duration = _finalDurationSeconds > 0
+        ? _finalDurationSeconds
+        : (recordingSeconds > 0 ? recordingSeconds : 1);
+    final startTime = recordingStartTime ??
+        endTime.subtract(Duration(seconds: duration));
 
     final title = customTitle ??
         'Session ${Helpers.formatDate(startTime)} ${Helpers.formatTime(startTime)}';
@@ -148,21 +170,20 @@ class BleService extends ChangeNotifier {
     try {
       final id = await DatabaseHelper.instance.insertSession(session);
       final saved = session.copyWith(id: id);
-      _recordedGraphData.clear();
-      _recordedVitals.clear();
-      recordingSeconds = 0;
-      recordingStartTime = null;
-      notifyListeners();
+      discardRecording();
       return saved;
     } catch (e) {
       debugPrint("Error saving session: $e");
-      _recordedGraphData.clear();
-      _recordedVitals.clear();
-      recordingSeconds = 0;
-      recordingStartTime = null;
-      notifyListeners();
+      discardRecording();
       return session;
     }
+  }
+
+  Future<RecordedSession?> stopRecording({String? customTitle}) async {
+    if (isRecording) {
+      pauseRecordingForSave();
+    }
+    return await saveRecording(customTitle: customTitle);
   }
 
   void toggleSimulation() {
